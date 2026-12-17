@@ -80,6 +80,18 @@ export class MusicPlayerComponent implements OnDestroy {
 
   volume = 0.8;
 
+  // =====================================
+  // AUDIO QUALITY ENHANCEMENT (WEB AUDIO)
+  // =====================================
+
+  private audioContext: AudioContext | null = null;
+  private audioSource: MediaElementAudioSourceNode | null = null;
+  private bassFilter: BiquadFilterNode | null = null;
+  private clarityFilter: BiquadFilterNode | null = null;
+  private trebleFilter: BiquadFilterNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private masterGain: GainNode | null = null;
+  private audioEnhancementInitialized = false;
   errorMessage = '';
 
   autoplayBlocked = false;
@@ -362,6 +374,111 @@ export class MusicPlayerComponent implements OnDestroy {
   // CURRENT SONG INDEX
   // =====================================
 
+  // =====================================
+  // AUDIO QUALITY ENHANCEMENT
+  // =====================================
+
+  /**
+   * Creates the processing chain once for this audio element.
+   * Chain: source -> bass -> clarity -> treble -> compressor
+   * -> master gain -> speakers.
+   */
+  private setupAudioEnhancement(
+    audio: HTMLAudioElement
+  ): Promise<void> {
+
+    try {
+
+      if (!this.audioEnhancementInitialized) {
+
+        const AudioContextClass =
+          window.AudioContext ||
+          (window as typeof window & {
+            webkitAudioContext?: typeof AudioContext;
+          }).webkitAudioContext;
+
+        if (!AudioContextClass) {
+          return Promise.resolve();
+        }
+
+        this.audioContext = new AudioContextClass();
+
+        // Create this node only once for the audio element.
+        this.audioSource =
+          this.audioContext.createMediaElementSource(audio);
+
+        this.bassFilter =
+          this.audioContext.createBiquadFilter();
+        this.bassFilter.type = 'lowshelf';
+        this.bassFilter.frequency.value = 100;
+        this.bassFilter.gain.value = 2;
+
+        this.clarityFilter =
+          this.audioContext.createBiquadFilter();
+        this.clarityFilter.type = 'peaking';
+        this.clarityFilter.frequency.value = 3000;
+        this.clarityFilter.Q.value = 0.8;
+        this.clarityFilter.gain.value = 1.5;
+
+        this.trebleFilter =
+          this.audioContext.createBiquadFilter();
+        this.trebleFilter.type = 'highshelf';
+        this.trebleFilter.frequency.value = 9000;
+        this.trebleFilter.gain.value = 1;
+
+        this.compressor =
+          this.audioContext.createDynamicsCompressor();
+        this.compressor.threshold.value = -18;
+        this.compressor.knee.value = 18;
+        this.compressor.ratio.value = 2.5;
+        this.compressor.attack.value = 0.003;
+        this.compressor.release.value = 0.25;
+
+        this.masterGain =
+          this.audioContext.createGain();
+        this.masterGain.gain.value = 1.08;
+
+        this.audioSource
+          .connect(this.bassFilter)
+          .connect(this.clarityFilter)
+          .connect(this.trebleFilter)
+          .connect(this.compressor)
+          .connect(this.masterGain)
+          .connect(this.audioContext.destination);
+
+        this.audioEnhancementInitialized = true;
+      }
+
+      // Resume immediately from the playback request/user gesture.
+      if (this.audioContext?.state === 'suspended') {
+        return this.audioContext.resume().then(() => undefined);
+      }
+
+      return Promise.resolve();
+
+    } catch (error) {
+
+      console.warn(
+        'Audio enhancement is unavailable; using normal playback.',
+        error
+      );
+
+      return Promise.resolve();
+    }
+  }
+
+  private resumeAudioContext(): Promise<void> {
+
+    if (
+      this.audioContext &&
+      this.audioContext.state === 'suspended'
+    ) {
+      return this.audioContext.resume().then(() => undefined);
+    }
+
+    return Promise.resolve();
+  }
+
   get currentIndex(): number {
 
     return this.songs.findIndex(
@@ -471,6 +588,9 @@ export class MusicPlayerComponent implements OnDestroy {
 
     const audio = this.audioPlayer.nativeElement;
 
+    // Prepare audio enhancement immediately on the playback request.
+    const enhancementPromise = this.setupAudioEnhancement(audio);
+
     const requestId = ++this.loadRequestId;
 
     // Stop previous song.
@@ -549,6 +669,12 @@ export class MusicPlayerComponent implements OnDestroy {
       // =====================================
       // START PLAYBACK
       // =====================================
+
+      await enhancementPromise;
+
+      if (this.destroyed || requestId !== this.loadRequestId) {
+        return;
+      }
 
       await audio.play();
 
@@ -642,6 +768,8 @@ export class MusicPlayerComponent implements OnDestroy {
     if (audio.paused) {
 
       try {
+
+        await this.resumeAudioContext();
 
         await audio.play();
 
@@ -1208,4 +1336,9 @@ export class MusicPlayerComponent implements OnDestroy {
 
   }
 
+    if (this.audioContext && this.audioContext.state !== 'closed') {
+      void this.audioContext.close();
+    }
+
+  
 }
