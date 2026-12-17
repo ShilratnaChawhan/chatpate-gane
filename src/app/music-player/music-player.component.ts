@@ -1316,6 +1316,11 @@ export class MusicPlayerComponent implements OnDestroy {
   // CLEANUP
   // =====================================
 
+  
+  // =====================================
+  // CLEANUP
+  // =====================================
+
   ngOnDestroy(): void {
 
     this.destroyed = true;
@@ -1334,11 +1339,14 @@ export class MusicPlayerComponent implements OnDestroy {
 
     }
 
-  }
-
-    if (this.audioContext && this.audioContext.state !== 'closed') {
+    // Close Web Audio context safely.
+    if (
+      this.audioContext &&
+      this.audioContext.state !== 'closed'
+    ) {
       void this.audioContext.close();
     }
 
+  }
   
 }
